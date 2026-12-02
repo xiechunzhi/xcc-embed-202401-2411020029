@@ -1,0 +1,36 @@
+# Keil / MDK 编译产物（课程要求：不得提交）
+*.axf
+*.hex
+*.elf
+*.bin
+*.o
+*.obj
+*.d
+*.crf
+*.iex
+*.i
+*.sbr
+*.lnp
+*.map
+*.lst
+*.htm
+*.dep
+*.build_log.htm
+
+# Keil 输出目录
+MDK-ARM/Objects/
+MDK-ARM/Listings/
+MDK-ARM/Template/
+Debug/
+Release/
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 注意：以下必须保留（不要忽略）
+# *.ioc / *.uvprojx / *.uvoptx  工程配置
+# *.c / *.h                      源码
+# host/*.py / host/web/*.html    上位机与网页
+# Doc/                           实验报告
+# screenshots/                   现象截图

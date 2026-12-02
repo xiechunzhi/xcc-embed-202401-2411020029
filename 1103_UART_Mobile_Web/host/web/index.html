@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>串口监测 · STM32F407</title>
+<style>
+  :root{
+    --bg:#0f1420; --card:#1a2233; --card2:#222c42; --line:#2c3954;
+    --txt:#e8eef7; --sub:#9fb0c9; --ok:#3ddc84; --warn:#ffb020; --bad:#ff5c5c; --accent:#4aa8ff;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--txt);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Microsoft YaHei",sans-serif;padding:16px;max-width:520px;margin:0 auto;line-height:1.5}
+  header{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}
+  h1{font-size:19px;font-weight:600}
+  .badge{font-size:12px;color:var(--sub);background:var(--card);border:1px solid var(--line);padding:4px 10px;border-radius:20px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+  .status-row{display:flex;gap:8px;flex-wrap:wrap}
+  .pill{font-size:13px;padding:7px 12px;border-radius:10px;background:var(--card2);border:1px solid var(--line)}
+  .pill b{font-weight:600}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:middle}
+  .dot.ok{background:var(--ok)} .dot.warn{background:var(--warn)} .dot.bad{background:var(--bad)} .dot.off{background:#5b6b85}
+  .metric-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .metric{background:var(--card2);border-radius:12px;padding:14px;text-align:center}
+  .metric .label{font-size:12px;color:var(--sub)}
+  .metric .value{font-size:30px;font-weight:700;margin-top:4px}
+  .metric .unit{font-size:13px;color:var(--sub);font-weight:400}
+  .kv{display:flex;justify-content:space-between;font-size:13px;padding:5px 0;border-bottom:1px dashed var(--line)}
+  .kv:last-child{border-bottom:none}
+  .kv span:first-child{color:var(--sub)}
+  button{width:100%;padding:14px;border:none;border-radius:12px;background:var(--accent);color:#fff;font-size:16px;font-weight:600;cursor:pointer}
+  button:active{opacity:.85}
+  button:disabled{background:#3a4a63;color:#8fa2bd;cursor:not-allowed}
+  .hint{font-size:12px;color:var(--sub);margin-top:8px}
+  .sync-box{margin-top:10px;padding:10px;background:var(--card2);border-radius:10px;font-size:13px;min-height:20px}
+  .sync-box.ok{border-left:3px solid var(--ok)}
+  .sync-box.fail{border-left:3px solid var(--bad)}
+  .sync-box.wait{border-left:3px solid var(--warn)}
+  h2{font-size:15px;margin-bottom:10px;color:var(--sub);font-weight:600}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  th,td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line)}
+  th{color:var(--sub);font-weight:500}
+  .scroll{max-height:210px;overflow-y:auto}
+  .foot{font-size:11px;color:#6f819e;text-align:center;margin:16px 0}
+  .warnbar{background:#3a2a12;border:1px solid #6b4c17;color:#ffcf7a;padding:10px;border-radius:10px;font-size:13px;margin-bottom:14px}
+</style>
+</head>
+<body>
+<header>
+  <h1>串口监测 · STM32F407</h1>
+  <span class="badge" id="mode">连接中…</span>
+</header>
+
+<div id="offlineBar" class="warnbar" style="display:none">串口断开或数据过期，当前显示的不是实时有效数据</div>
+
+<div class="card">
+  <div class="status-row">
+    <span class="pill"><i class="dot off" id="dotConn"></i>串口：<b id="conn">—</b></span>
+    <span class="pill"><i class="dot off" id="dotSensor"></i>传感器：<b id="sensor">—</b></span>
+    <span class="pill"><i class="dot off" id="dotFresh"></i>数据：<b id="fresh">—</b></span>
+  </div>
+</div>
+
+<div class="card">
+  <div class="metric-grid">
+    <div class="metric"><div class="label">温度</div><div class="value"><span id="temp">--</span><span class="unit"> °C</span></div></div>
+    <div class="metric"><div class="label">湿度</div><div class="value"><span id="humi">--</span><span class="unit"> %</span></div></div>
+  </div>
+  <div style="margin-top:12px">
+    <div class="kv"><span>样本序号</span><span id="seq">—</span></div>
+    <div class="kv"><span>接收时间（电脑）</span><span id="recv">—</span></div>
+    <div class="kv"><span>样本年龄</span><span id="age">—</span></div>
+    <div class="kv"><span>累计有效 / 失败</span><span id="counts">—</span></div>
+    <div class="kv"><span>服务器时间</span><span id="systime">—</span></div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>校时（电脑本地日期时间 → 开发板）</h2>
+  <button id="syncBtn" onclick="doSync()">点击校时</button>
+  <div class="hint">点击后服务器返回 202 仅表示请求已排队，不等于校时成功；下方状态在收到开发板 TIME,OK 后才会变为成功。</div>
+  <div class="sync-box wait" id="syncBox">尚未校时</div>
+</div>
+
+<div class="card">
+  <h2>历史样本（最多 180 条，程序重启清空）</h2>
+  <div class="scroll">
+    <table>
+      <thead><tr><th>序号</th><th>温度</th><th>湿度</th><th>接收时间</th></tr></thead>
+      <tbody id="hist"></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="foot">网页每秒读取电脑缓存 · 不重新打开串口 · 不重新采样</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let syncing = false;
+
+function fmtAge(a){
+  if(a === null || a === undefined) return "—";
+  if(a > 7) return a.toFixed(1) + " s（过期）";
+  return a.toFixed(1) + " s";
+}
+
+function render(d){
+  $("mode").textContent = d.mode === "simulate" ? "软件模拟" : "真实硬件";
+  $("conn").textContent = d.connected ? "已连接" : "断开";
+  $("dotConn").className = "dot " + (d.connected ? "ok" : "bad");
+
+  // 传感器状态：断线或过期时绝不显示“正常”
+  let sensorTxt, sensorCls;
+  if(!d.connected){ sensorTxt = "离线"; sensorCls = "bad"; }
+  else if(d.sensor_status === "FAIL"){ sensorTxt = "失败(" + d.sensor_code + ")"; sensorCls = "bad"; }
+  else if(d.sensor_status === "OK"){ sensorTxt = "正常"; sensorCls = "ok"; }
+  else { sensorTxt = "未知"; sensorCls = "off"; }
+  $("sensor").textContent = sensorTxt;
+  $("dotSensor").className = "dot " + sensorCls;
+
+  $("fresh").textContent = d.stale ? "过期" : "新鲜";
+  $("dotFresh").className = "dot " + (d.stale ? "warn" : "ok");
+
+  $("offlineBar").style.display = (!d.connected || d.stale) ? "block" : "none";
+
+  const L = d.latest;
+  $("temp").textContent = L ? L.temp.toFixed(1) : "--";
+  $("humi").textContent = L ? L.humi.toFixed(1) : "--";
+  $("seq").textContent = L ? L.seq : "—";
+  $("recv").textContent = L ? L.recv_iso : "—";
+  $("age").textContent = fmtAge(d.age_seconds);
+  $("counts").textContent = d.total_env + " / " + d.total_err;
+  $("systime").textContent = d.server_time;
+
+  const s = d.sync;
+  const box = $("syncBox");
+  if(s.state === "success"){ box.className="sync-box ok"; box.textContent="校时成功：" + (s.result_time||""); }
+  else if(s.state === "fail"){ box.className="sync-box fail"; box.textContent="校时失败：" + s.detail; }
+  else if(s.state === "queued" || s.state === "running"){
+    box.className="sync-box wait";
+    box.textContent = (s.state === "queued" ? "已排队（HTTP 202）…" : "执行中…") +
+      " 目标：" + (s.target || "计算中") + " · 探测INVALID " + s.probe_invalid + " 次";
+  } else {
+    box.className="sync-box wait";
+    box.textContent = "尚未校时" + (s.detail ? "（" + s.detail + "）" : "");
+  }
+  if(s.state !== "queued" && s.state !== "running") syncing = false;
+  $("syncBtn").disabled = syncing;
+  $("syncBtn").textContent = syncing ? "校时中…" : "点击校时";
+
+  const rows = d.history.slice().reverse().slice(0, 30).map(function(x){
+    return "<tr><td>"+x.seq+"</td><td>"+x.temp.toFixed(1)+"</td><td>"+x.humi.toFixed(1)+"</td><td>"+x.recv_iso+"</td></tr>";
+  }).join("");
+  $("hist").innerHTML = rows || "<tr><td colspan='4'>暂无有效样本</td></tr>";
+}
+
+function refresh(){
+  fetch("/api/data", {cache:"no-store"})
+    .then(r => r.json())
+    .then(render)
+    .catch(() => {
+      $("conn").textContent = "服务不可达";
+      $("dotConn").className = "dot bad";
+    });
+}
+
+function doSync(){
+  if(syncing) return;
+  syncing = true;
+  $("syncBtn").disabled = true;
+  $("syncBox").className = "sync-box wait";
+  $("syncBox").textContent = "请求已发出，等待服务器响应…";
+  fetch("/api/sync", {method:"POST"})
+    .then(r => r.json().then(j => ({code:r.status, body:j})))
+    .then(x => {
+      $("syncBox").textContent = "HTTP " + x.code + "：" + x.body.note;
+    })
+    .catch(() => { syncing=false; $("syncBox").textContent="校时请求失败"; });
+}
+
+refresh();
+setInterval(refresh, 1000);
+</script>
+</body>
+</html>
